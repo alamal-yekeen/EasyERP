@@ -109,7 +109,7 @@ function recordAttempt(PDO $conn, string $email, string $ipBin,
 function verifyCredentials(PDO $conn, string $email, string $password,
                            string $ipBin, array $cfg): ?array {
     $stmt = $conn->prepare(
-        "SELECT id, email, password_hash, full_name, is_active,
+        "SELECT id, staffid, email, password_hash, full_name, is_active,
                 failed_attempts, locked_until
          FROM users WHERE email = ? LIMIT 1"
     );
@@ -166,9 +166,10 @@ function verifyCredentials(PDO $conn, string $email, string $password,
 }
 
 /** Issue a new session (call AFTER successful login). */
-function issueSession(PDO $conn, int $userId, string $ipBin,  string $ua, array $cfg): string {
+function issueSession(PDO $conn, int $userId, string $staffid, string $ipBin,  string $ua, array $cfg): string {
     session_regenerate_id(true);                  // ← prevents session fixation
     $_SESSION['user_id']    = $userId;
+    $_SESSION['staffid']    = $staffid;
     $_SESSION['logged_in']  = true;
     $_SESSION['created_at'] = time();
 
@@ -177,9 +178,9 @@ function issueSession(PDO $conn, int $userId, string $ipBin,  string $ua, array 
 
     $conn->prepare(
         "INSERT INTO user_sessions
-            (id, user_id, ip, user_agent, expires_at)
-         VALUES (?, ?, ?, ?, ?)"
-    )->execute([$sid, $userId, $ipBin, mb_substr($ua, 0, 255), $expires]);
+            (id, user_id, staffid, ip, user_agent, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?)"
+    )->execute([$sid, $userId, $staffid, $ipBin, mb_substr($ua, 0, 255), $expires]);
 
     $_SESSION['db_session_id'] = $sid;
     return $sid;

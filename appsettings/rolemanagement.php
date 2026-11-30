@@ -336,7 +336,8 @@ $(document).ready(function() {
     });
 
     $('#btnAddRouteToRole').on('click', function() {
-        $.post('appsettingbk', JSON.stringify({ action: 'getavailable_routes' }), function(res) {
+        // alert(currentRouteRoleCode);
+        $.post('appsettingbk', JSON.stringify({ action: 'getavailable_routes', rolecode: currentRouteRoleCode  }), function(res) {
             if (!res.ok) return;
             let html = '';
             res.data.forEach(r => {

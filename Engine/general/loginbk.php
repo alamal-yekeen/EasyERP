@@ -73,7 +73,7 @@ if(($body['login'] === 1)) {
 
     // Success
     recordAttempt($conn, $email, $ipBin, $ua, true);
-    issueSession($conn, (int)$user['id'], $ipBin, $ua, $config);
+    issueSession($conn, (int)$user['id'], $user['staffid'], $ipBin, $ua, $config);
 
     jsonOut(200, [
         'ok'        => true,

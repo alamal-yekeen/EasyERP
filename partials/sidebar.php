@@ -1,6 +1,42 @@
+<?php
+
+/**
+ * partials/sidebar.php
+ *
+ * Renders the sidebar for the logged-in staff member.
+ *
+ * - The first 4 links (Dashboard, Inbox, Participated, Draft) are STATIC
+ *   and always rendered.
+ * - Below them, modules and menus are rendered from the DB based on the
+ *   staff's role assignments.
+ *
+ * Requires:
+ *   $pdo                  — PDO connection
+ *   $_SESSION['staffid']  — staff ID string
+ *
+ * Safe to include even if:
+ *   - staffid is missing (falls back to just the 4 static links)
+ *   - staff has no roles
+ *   - the DB query fails (getSidebarModulesForStaff returns [])
+ */
+if (!isset($conn) || !($conn instanceof PDO)) {
+    // Fail safe: don't fatal on missing $pdo; render static only.
+    $sidebarModules = [];
+} else {
+    $staffid = isset($_SESSION['staffid']) ? (string)$_SESSION['staffid'] : '';
+    $sidebarModules = getSidebarModulesForStaff($conn, $staffid);
+}
+
+/** Escape helper — kept local so the partial is self-contained. */
+$e = static function ($v): string {
+    return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
+};
+
+?>
 <aside class="sidebar" id="sidebar">
   <nav class="sidebar-nav">
 
+    <!-- ─── STATIC LINKS (always visible) ─────────────────────── -->
     <a href="<?= date('YmdHis') ?>" class="nav-link" data-page="dashboard" data-description="Dashboard Overview">
       <i class="fa fa-tachometer"></i><span>Dashboard</span>
     </a>
@@ -14,92 +50,34 @@
       <i class="fa-regular fa-file-lines"></i><span>Draft</span>
     </a>
 
-    <div class="nav-sep"></div>
+    <?php if (!empty($sidebarModules)): ?>
+      <div class="nav-sep"></div>
 
-    <!-- ============ INVENTORY ============ -->
-    <div class="nav-group" data-module="inventory">
-      <button class="nav-link nav-parent" data-toggle>
-        <i class="fa-solid fa-boxes-stacked"></i>
-        <span>Inventory</span>
-        <i class="fa-solid fa-chevron-down chev"></i>
-      </button>
-      <div class="nav-sub-wrap">
-        <ul class="nav-sub">
-          <li><a href="<?= date('YmdHis') ?>" class="nav-link" data-page="inventory/products" data-description="Manage Products">
-            <i class="fa-solid fa-tags"></i><span>Products</span>
-          </a></li>
-          <li><a href="<?= date('YmdHis') ?>" class="nav-link" data-page="inventory/stock" data-description="Stock Levels">
-            <i class="fa-solid fa-chart-simple"></i><span>Stock Levels</span>
-          </a></li>
-          <li><a href="<?= date('YmdHis') ?>" class="nav-link" data-page="inventory/warehouses" data-description="Manage Warehouses">
-            <i class="fa-solid fa-warehouse"></i><span>Warehouses</span>
-          </a></li>
-        </ul>
-      </div>
-    </div>
-
-    <!-- ============ SALES ============ -->
-    <div class="nav-group" data-module="sales">
-      <button class="nav-link nav-parent" data-toggle>
-        <i class="fa-solid fa-cart-shopping"></i>
-        <span>Sales</span>
-        <i class="fa-solid fa-chevron-down chev"></i>
-      </button>
-      <div class="nav-sub-wrap">
-        <ul class="nav-sub">
-          <li><a href="<?= date('YmdHis') ?>" class="nav-link" data-page="sales/orders" data-description="Sales Orders">
-            <i class="fa-solid fa-receipt"></i><span>Orders</span>
-          </a></li>
-          <li><a href="<?= date('YmdHis') ?>" class="nav-link" data-page="sales/invoices" data-description="Invoices">
-            <i class="fa-solid fa-file-invoice-dollar"></i><span>Invoices</span>
-          </a></li>
-        </ul>
-      </div>
-    </div>
-
-    <div class="nav-group" data-module="syssettings">
-      <button class="nav-link nav-parent" data-toggle>
-        <i class="fa-solid fa-gear"></i>
-        <span>System Settings</span>
-        <i class="fa-solid fa-chevron-down chev"></i>
-      </button>
-      <div class="nav-sub-wrap">
-        <ul class="nav-sub">
-          <li><a href="<?= date('YmdHis') ?>" class="nav-link" data-page="modulemenu" data-description="Modules and Menus">
-            <i class="fa-solid fa-receipt"></i><span>Module and Menus</span>
-          </a></li> 
-          <li><a href="<?= date('YmdHis') ?>" class="nav-link" data-page="dynamicform" data-description="Dynamic Forms">
-            <i class="fa-solid fa-sliders"></i><span>Dynamic Forms</span>
-          </a></li> 
-         
-          <li><a href="<?= date('YmdHis') ?>" class="nav-link" data-page="modelpage" data-description="Sample Model Page">
-            <i class="fa-solid fa-sliders"></i><span>Model Page</span>
-          </a></li>          
-        </ul>
-      </div>
-    </div>
-
-    <div class="nav-group" data-module="appsettings">
-      <button class="nav-link nav-parent" data-toggle>
-        <i class="fa-solid fa-gear"></i>
-        <span>App Settings</span>
-        <i class="fa-solid fa-chevron-down chev"></i>
-      </button>
-      <div class="nav-sub-wrap">
-        <ul class="nav-sub">
-          <li><a href="<?= date('YmdHis') ?>" class="nav-link" data-page="rolemanagement" data-description="">
-            <i class="fa-solid fa-receipt"></i><span>Roles Management</span>
-          </a></li> 
-         
-        </ul>
-      </div>
-    </div>
-
-    <!-- <div class="nav-sep"></div>
-
-    <a href="" class="nav-link" data-page="settings" data-description="System Settings">
-      <i class="fa-solid fa-gear"></i><span>Settings</span>
-    </a> -->
+      <!-- ─── DYNAMIC MODULES (from DB) ──────────────────────── -->
+      <?php foreach ($sidebarModules as $module): ?>
+        <div class="nav-group" data-module="<?= $e($module['code']) ?>">
+          <button class="nav-link nav-parent" data-toggle>
+            <i class="fa-solid <?= $e($module['icon']) ?>"></i>
+            <span><?= $e($module['name']) ?></span>
+            <i class="fa-solid fa-chevron-down chev"></i>
+          </button>
+          <div class="nav-sub-wrap">
+            <ul class="nav-sub">
+              <?php foreach ($module['menus'] as $menu): ?>
+                <li>
+                  <a href="<?= date('YmdHis') ?>"
+                     class="nav-link"
+                     data-page="<?= $e($menu['route']) ?>"
+                     data-description="<?= $e($menu['description']) ?>">
+                    <i class="fa-solid <?= $e($menu['icon']) ?>"></i><span><?= $e($menu['name']) ?></span>
+                  </a>
+                </li>
+              <?php endforeach; ?>
+            </ul>
+          </div>
+        </div>
+      <?php endforeach; ?>
+    <?php endif; ?>
 
   </nav>
 </aside>

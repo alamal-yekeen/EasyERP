@@ -63,9 +63,32 @@ try {
             break;
 
         case 'getavailable_routes':
-            $stmt = $conn->query("SELECT Route, MenuName, Module FROM routedefinition WHERE Status = 1 AND SideMenu = 1 ORDER BY MenuName");
-            echo json_encode(['ok' => true, 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)]);
+        $rolecode = trim((string)($body['rolecode'] ?? ''));
+
+        // Reject empty rolecode — otherwise NOT IN (...) behaves oddly and
+        // you'd return every route regardless of mapping.
+        if ($rolecode === '') {
+            http_response_code(422);
+            echo json_encode(['ok' => false, 'error' => 'rolecode is required']);
             break;
+        }
+
+        $sql = "SELECT r.Route, r.MenuName, r.Module
+                FROM routedefinition r
+                WHERE r.Status = 1
+                AND r.SideMenu = 1
+                AND r.Route NOT IN (
+                    SELECT mr.Route
+                    FROM menutorole mr
+                    WHERE mr.rolecode = :rolecode
+                        AND mr.Route IS NOT NULL
+                )
+                ORDER BY r.MenuName";
+
+        $stmt = $conn->prepare($sql);
+        $stmt->execute([':rolecode' => $rolecode]);
+        echo json_encode(['ok' => true, 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)]);
+        break;
 
         case 'addroutetorole':
             $data = ['rolecode' => $body['rolecode'], 'route' => $body['route']];

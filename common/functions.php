@@ -65,6 +65,8 @@ function catchroute($conn){
 }
 
 
+
+
 class FormRenderer {
     
     private static function getFormConfig($formName) {
@@ -309,6 +311,73 @@ function validateDynamicForm(string $formName, array $data): array {
     }
 
     return $errors;
+}
+
+function getSidebarModulesForStaff(PDO $pdo, string $staffid): array
+{
+    $staffid = trim($staffid);
+    if ($staffid === '') {
+        return [];
+    }
+
+    $sql = "
+        SELECT DISTINCT
+            rd.Route            AS route,
+            rd.MenuName         AS menu_name,
+            rd.MenuDescription  AS menu_description,
+            rd.Icon             AS menu_icon,
+            rd.Module           AS module_code,
+            md.ModuleName       AS module_name,
+            md.Icon             AS module_icon
+        FROM roletousermapping rum
+        INNER JOIN menutorole        mr ON mr.rolecode   = rum.rolecode
+        INNER JOIN routedefinition   rd ON rd.Route      = mr.route
+        INNER JOIN moduledefinition  md ON md.ModuleCode = rd.Module
+        WHERE rum.staffid  = :staffid
+          AND rd.Status    = 1
+          AND rd.SideMenu  = 1
+          AND md.Status    = 1
+          AND rd.Type      = 1
+        ORDER BY md.ModuleName ASC, rd.MenuName ASC
+    ";
+
+    try {
+        $stmt = $pdo->prepare($sql);
+        $stmt->bindValue(':staffid', $staffid, PDO::PARAM_STR);
+        $stmt->execute();
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    } catch (PDOException $e) {
+        error_log('getSidebarModulesForStaff: ' . $e->getMessage());
+        return [];
+    }
+
+    if (!$rows) {
+        return [];
+    }
+
+    // Group flat rows → nested [module => [code, name, icon, menus[]]]
+    $modules = [];
+    foreach ($rows as $r) {
+        $code = (string)$r['module_code'];
+
+        if (!isset($modules[$code])) {
+            $modules[$code] = [
+                'code'  => $code,
+                'name'  => (string)$r['module_name'],
+                'icon'  => $r['module_icon'] ?: 'fa-circle',    // fallback
+                'menus' => [],
+            ];
+        }
+
+        $modules[$code]['menus'][] = [
+            'route'       => (string)$r['route'],
+            'name'        => (string)$r['menu_name'],
+            'description' => (string)($r['menu_description'] ?? $r['menu_name']),
+            'icon'        => $r['menu_icon'] ?: 'fa-angle-right', // fallback
+        ];
+    }
+
+    return array_values($modules);
 }
 
 

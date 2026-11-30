@@ -1,6 +1,6 @@
 <?php
 // Auto-generated cache file — do not edit manually.
-// Generated: 2026-11-20 17:55:42
+// Generated: 2026-11-30 10:41:18
 return array (
   'rolemanagement' => 
   array (

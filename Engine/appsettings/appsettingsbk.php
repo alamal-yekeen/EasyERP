@@ -38,10 +38,12 @@ try {
             $errors = validateDynamicForm('role_definition', $body);
             if (!empty($errors)) { echo json_encode(['ok' => false, 'errors' => $errors]); exit; }
             
-            $schema = include dirname(__DIR__) . '/cache/dynamicforms.cache.php';
+            $schema = include 'cache/dynamicforms.cache.php';
             $fields = $schema['role_definition']['Details']['fields'];
             $data = [];
             foreach ($fields as $field) { $data[$field['name']] = trim((string)($body[$field['name']] ?? '')); }
+            // print_r($data);
+            // exit();
             
             if ($id > 0) { updateRecordNoLog($conn, 'roledefinition', $data, ['id' => $id]); }
             else { insertRecordNoLog($conn, 'roledefinition', $data); }

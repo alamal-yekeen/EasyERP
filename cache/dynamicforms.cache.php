@@ -1,6 +1,6 @@
 <?php
 // Auto-generated cache file — do not edit manually.
-// Generated: 2026-11-20 16:38:06
+// Generated: 2026-12-01 16:38:17
 return array (
   'moduledev' => 
   array (

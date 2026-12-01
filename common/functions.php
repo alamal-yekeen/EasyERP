@@ -65,8 +65,6 @@ function catchroute($conn){
 }
 
 
-
-
 class FormRenderer {
     
     private static function getFormConfig($formName) {

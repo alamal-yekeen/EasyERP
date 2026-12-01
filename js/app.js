@@ -270,7 +270,7 @@
       startLoader();
       $content.html('<div class="page-loader"><i class="fa-solid fa-spinner fa-spin"></i> Loading…</div>');
 
-      // alert(page)
+      // alert(page);
       // FIX: Fetch the fragment via routes.php
       
       $.ajax({

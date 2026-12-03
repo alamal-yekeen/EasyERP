@@ -1,6 +1,6 @@
 <?php
 // Auto-generated cache file — do not edit manually.
-// Generated: 2026-12-03 10:19:54
+// Generated: 2026-12-03 16:43:47
 return array (
   'rolemanagement' => 
   array (
@@ -49,5 +49,47 @@ return array (
     'Type' => '1',
     'Page' => 'modelpage.php',
     'Module' => 'syssettings',
+  ),
+  'tasksdashboard' => 
+  array (
+    'Type' => '1',
+    'Page' => 'tasksdashboard.php',
+    'Module' => 'Tasks',
+  ),
+  'tasksmy' => 
+  array (
+    'Type' => '1',
+    'Page' => 'tasksmy.php',
+    'Module' => 'Tasks',
+  ),
+  'tasksdepartment' => 
+  array (
+    'Type' => '1',
+    'Page' => 'tasksdepartment.php',
+    'Module' => 'Tasks',
+  ),
+  'tasksreviewqueue' => 
+  array (
+    'Type' => '1',
+    'Page' => 'tasksreview_queue.php',
+    'Module' => 'Tasks',
+  ),
+  'taskscategories' => 
+  array (
+    'Type' => '1',
+    'Page' => 'taskscategories.php',
+    'Module' => 'Tasks',
+  ),
+  'taskspriorities' => 
+  array (
+    'Type' => '1',
+    'Page' => 'taskspriorities.php',
+    'Module' => 'Tasks',
+  ),
+  'tasksreports' => 
+  array (
+    'Type' => '1',
+    'Page' => 'tasksreports.php',
+    'Module' => 'Tasks',
   ),
 );

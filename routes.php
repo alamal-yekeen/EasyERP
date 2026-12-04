@@ -51,9 +51,11 @@ try {
         'home' => 'home.php',
         'dashboard' => 'pages/dashboard.php',
         'inbox' => 'pages/inbox.php',
+        'listmy' => 'task/list_my.php',
+        'tasksmeta' => 'engine/tasks/tasksmeta.php',
 
         // $dir.'participated' => 'pages/participated.php',
-        // 'test' => 'test.php'
+        'test' => 'test.php'
     ];
     
     if (isset($hardcodedRoutes[$action])) {

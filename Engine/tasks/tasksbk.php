@@ -14,9 +14,11 @@ declare(strict_types=1);
 header('Cache-Control: no-store');
 
 require_once 'common/tasks/response.php';
+require_once 'common/tasks/access.php';
 require_once 'common/tasks/auth.php';
 require_once 'common/tasks/ref.php';
 require_once 'common/tasks/validate.php';
+require_once 'common/tasks/attachments.php';
 
 if (empty($_SESSION['user_id']) || empty($_SESSION['staffid'])) {
     http_response_code(401);
@@ -27,7 +29,7 @@ if (empty($_SESSION['user_id']) || empty($_SESSION['staffid'])) {
 
 $staffid = (string)$_SESSION['staffid'];
 $body    = tasks_read_body();
-$action  = (string)($body['action'] ?? '');
+$action  = (string)($body['action'] ?? $_GET['action'] ?? '');
 
 
 
@@ -642,6 +644,536 @@ try {
                 'status'   => $toStatus,
                 'decision' => $decision,
             ]);
+        }
+
+                // ─────────────────────────────────────────────
+        // DASHBOARD SUMMARY — role-aware KPI + quick lists
+        // ─────────────────────────────────────────────
+        case 'dashboard_summary': {
+            $roles = task_staff_roles($conn, $staffid);
+            $isElevated = (bool)array_intersect(
+                $roles,
+                [TaskRoles::SUPERVISOR, TaskRoles::HEAD, TaskRoles::ADMIN]
+            );
+
+            // Scope predicates
+            $dept = null;
+            try { $dept = task_staff_department($conn, $staffid); } catch (Throwable $e) { /* no dept */ }
+
+            // ── My personal counts (always visible) ──
+            $my = ['open'=>0,'in_progress'=>0,'returned'=>0,'submitted'=>0,'overdue'=>0,'completed_week'=>0];
+
+            $myStmt = $conn->prepare(
+                "SELECT
+                    SUM(CASE WHEN t.StatusCode = 'OPEN'        THEN 1 ELSE 0 END) AS open,
+                    SUM(CASE WHEN t.StatusCode = 'IN_PROGRESS' THEN 1 ELSE 0 END) AS in_progress,
+                    SUM(CASE WHEN t.StatusCode = 'RETURNED'    THEN 1 ELSE 0 END) AS returned,
+                    SUM(CASE WHEN t.StatusCode = 'SUBMITTED'   THEN 1 ELSE 0 END) AS submitted,
+                    SUM(CASE WHEN t.DueDate < CURDATE()
+                             AND t.StatusCode NOT IN ('COMPLETED','CANCELLED')
+                             THEN 1 ELSE 0 END) AS overdue,
+                    SUM(CASE WHEN t.StatusCode = 'COMPLETED'
+                             AND t.CompletedAt >= DATE_SUB(NOW(), INTERVAL 7 DAY)
+                             THEN 1 ELSE 0 END) AS completed_week
+                 FROM task_assignments ta
+                 JOIN tasks t ON t.Id = ta.TaskId
+                 WHERE ta.AssigneeStaffid = ? AND ta.IsActive = 1"
+            );
+            $myStmt->execute([$staffid]);
+            $myRow = $myStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+            foreach ($my as $k => $_) {
+                $my[$k] = (int)($myRow[$k] ?? 0);
+            }
+
+            // ── Reviewer counts (creator sees what's waiting for them) ──
+            $reviewStmt = $conn->prepare(
+                "SELECT COUNT(*) FROM tasks
+                 WHERE ReviewerStaffid = ?
+                   AND StatusCode IN ('SUBMITTED','UNDER_REVIEW')"
+            );
+            $reviewStmt->execute([$staffid]);
+            $awaitingReview = (int)$reviewStmt->fetchColumn();
+
+            // ── Department stats (supervisor/head only) ──
+            $deptStats = null;
+            if ($isElevated && $dept !== null) {
+                $deptStmt = $conn->prepare(
+                    "SELECT
+                        COUNT(*) AS total,
+                        SUM(CASE WHEN StatusCode = 'OPEN'        THEN 1 ELSE 0 END) AS open,
+                        SUM(CASE WHEN StatusCode = 'IN_PROGRESS' THEN 1 ELSE 0 END) AS in_progress,
+                        SUM(CASE WHEN StatusCode IN ('SUBMITTED','UNDER_REVIEW') THEN 1 ELSE 0 END) AS awaiting,
+                        SUM(CASE WHEN DueDate < CURDATE()
+                                 AND StatusCode NOT IN ('COMPLETED','CANCELLED')
+                                 THEN 1 ELSE 0 END) AS overdue,
+                        SUM(CASE WHEN StatusCode = 'COMPLETED'
+                                 AND CompletedAt >= DATE_SUB(NOW(), INTERVAL 7 DAY)
+                                 THEN 1 ELSE 0 END) AS completed_week
+                     FROM tasks WHERE DepartmentCode = ?"
+                );
+                $deptStmt->execute([$dept]);
+                $deptStats = $deptStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+                foreach ($deptStats as $k => $v) $deptStats[$k] = (int)$v;
+            }
+
+            // ── Quick lists ──
+            // My overdue (top 5)
+            $overdueStmt = $conn->prepare(
+                "SELECT t.Id AS task_id, t.TaskRef AS task_ref, t.Title AS title,
+                        t.DueDate AS due_date, t.PriorityCode AS priority,
+                        DATEDIFF(CURDATE(), t.DueDate) AS days_overdue
+                 FROM task_assignments ta
+                 JOIN tasks t ON t.Id = ta.TaskId
+                 WHERE ta.AssigneeStaffid = ? AND ta.IsActive = 1
+                   AND t.DueDate < CURDATE()
+                   AND t.StatusCode NOT IN ('COMPLETED','CANCELLED')
+                 ORDER BY t.DueDate ASC
+                 LIMIT 5"
+            );
+            $overdueStmt->execute([$staffid]);
+            $myOverdue = $overdueStmt->fetchAll(PDO::FETCH_ASSOC);
+
+            // My due this week (top 5, not overdue)
+            $dueWeekStmt = $conn->prepare(
+                "SELECT t.Id AS task_id, t.TaskRef AS task_ref, t.Title AS title,
+                        t.DueDate AS due_date, t.PriorityCode AS priority,
+                        DATEDIFF(t.DueDate, CURDATE()) AS days_left
+                 FROM task_assignments ta
+                 JOIN tasks t ON t.Id = ta.TaskId
+                 WHERE ta.AssigneeStaffid = ? AND ta.IsActive = 1
+                   AND t.DueDate BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 7 DAY)
+                   AND t.StatusCode NOT IN ('COMPLETED','CANCELLED')
+                 ORDER BY t.DueDate ASC
+                 LIMIT 5"
+            );
+            $dueWeekStmt->execute([$staffid]);
+            $myDueThisWeek = $dueWeekStmt->fetchAll(PDO::FETCH_ASSOC);
+
+            // Awaiting my review (top 5)
+            $awaitingList = [];
+            if ($awaitingReview > 0) {
+                $aStmt = $conn->prepare(
+                    "SELECT t.Id AS task_id, t.TaskRef AS task_ref, t.Title AS title,
+                            t.SubmittedAt AS submitted_at,
+                            (SELECT ta.AssigneeStaffid FROM task_assignments ta
+                               WHERE ta.TaskId = t.Id AND ta.IsActive = 1 LIMIT 1) AS assignee
+                     FROM tasks t
+                     WHERE t.ReviewerStaffid = ?
+                       AND t.StatusCode IN ('SUBMITTED','UNDER_REVIEW')
+                     ORDER BY t.SubmittedAt ASC
+                     LIMIT 5"
+                );
+                $aStmt->execute([$staffid]);
+                $awaitingList = $aStmt->fetchAll(PDO::FETCH_ASSOC);
+            }
+
+            // Recent activity (my tasks + I'm reviewer on) — last 8 events
+            $actStmt = $conn->prepare(
+                "SELECT h.TaskId, h.ActionCode, h.FromStatus, h.ToStatus,
+                        h.ActorStaffid, h.created_at, t.TaskRef, t.Title
+                 FROM task_history h
+                 JOIN tasks t ON t.Id = h.TaskId
+                 WHERE h.ActorStaffid = ?
+                    OR t.ReviewerStaffid = ?
+                    OR EXISTS (SELECT 1 FROM task_assignments ta
+                               WHERE ta.TaskId = t.Id AND ta.IsActive = 1
+                                 AND ta.AssigneeStaffid = ?)
+                 ORDER BY h.created_at DESC
+                 LIMIT 8"
+            );
+            $actStmt->execute([$staffid, $staffid, $staffid]);
+            $activity = $actStmt->fetchAll(PDO::FETCH_ASSOC);
+
+            tasks_json_ok([
+                'role' => [
+                    'is_elevated' => $isElevated,
+                    'roles'       => $roles,
+                ],
+                'department' => $dept,
+                'my'         => $my,
+                'awaiting_review' => $awaitingReview,
+                'dept_stats'      => $deptStats,
+                'lists' => [
+                    'my_overdue'      => $myOverdue,
+                    'my_due_this_week'=> $myDueThisWeek,
+                    'awaiting_review' => $awaitingList,
+                    'activity'        => $activity,
+                ],
+            ]);
+        }
+
+        // ─────────────────────────────────────────────
+        // LIST DEPARTMENT — supervisor/head view of all dept tasks
+        // ─────────────────────────────────────────────
+        case 'list_department': {
+            $roles = task_staff_roles($conn, $staffid);
+            $isElevated = (bool)array_intersect(
+                $roles,
+                [TaskRoles::SUPERVISOR, TaskRoles::HEAD, TaskRoles::ADMIN]
+            );
+            if (!$isElevated) {
+                tasks_json_err('You do not have permission to view department tasks.', 403);
+            }
+            $dept = task_staff_department($conn, $staffid);
+
+            $status   = trim((string)($body['status']   ?? ''));
+            $priority = trim((string)($body['priority'] ?? ''));
+            $assignee = trim((string)($body['assignee'] ?? ''));
+            $overdue  = (string)($body['overdue'] ?? '') === '1';
+            $q        = trim((string)($body['q'] ?? ''));
+            $page     = max(1, (int)($body['page'] ?? 1));
+            $perPage  = min(100, max(1, (int)($body['per_page'] ?? 20)));
+            $offset   = ($page - 1) * $perPage;
+
+            $where  = ["t.DepartmentCode = :dept"];
+            $params = [':dept' => $dept];
+
+            if ($status !== '') {
+                $where[] = "t.StatusCode = :status";
+                $params[':status'] = $status;
+            }
+            if ($priority !== '') {
+                $where[] = "t.PriorityCode = :priority";
+                $params[':priority'] = $priority;
+            }
+            if ($assignee !== '') {
+                $where[] = "EXISTS (SELECT 1 FROM task_assignments ta
+                                   WHERE ta.TaskId = t.Id AND ta.IsActive = 1
+                                     AND ta.AssigneeStaffid = :assignee)";
+                $params[':assignee'] = $assignee;
+            }
+            if ($overdue) {
+                $where[] = "t.DueDate < CURDATE() AND t.StatusCode NOT IN ('COMPLETED','CANCELLED')";
+            }
+            if ($q !== '') {
+                $where[] = "(t.Title LIKE :q OR t.TaskRef LIKE :q)";
+                $params[':q'] = '%' . $q . '%';
+            }
+            $whereSql = 'WHERE ' . implode(' AND ', $where);
+
+            $countStmt = $conn->prepare(
+                "SELECT COUNT(*) FROM tasks t $whereSql"
+            );
+            $countStmt->execute($params);
+            $total = (int)$countStmt->fetchColumn();
+
+            $dataStmt = $conn->prepare(
+                "SELECT
+                    t.Id AS task_id,
+                    t.TaskRef AS task_ref,
+                    t.Title AS title,
+                    t.StatusCode AS status,
+                    t.PriorityCode AS priority,
+                    tp.PriorityName AS priority_name,
+                    t.CategoryCode AS category,
+                    tc.CategoryName AS category_name,
+                    t.DueDate AS due_date,
+                    t.CreatedBy AS created_by,
+                    t.SubmittedAt AS submitted_at,
+                    (SELECT ta.AssigneeStaffid FROM task_assignments ta
+                       WHERE ta.TaskId = t.Id AND ta.IsActive = 1 LIMIT 1) AS assignee,
+                    CASE WHEN t.DueDate < CURDATE()
+                         AND t.StatusCode NOT IN ('COMPLETED','CANCELLED')
+                         THEN 1 ELSE 0 END AS is_overdue,
+                    DATEDIFF(t.DueDate, CURDATE()) AS days_to_due
+                 FROM tasks t
+                 LEFT JOIN task_priorities tp ON tp.PriorityCode = t.PriorityCode
+                 LEFT JOIN task_categories tc ON tc.CategoryCode = t.CategoryCode
+                 $whereSql
+                 ORDER BY
+                    is_overdue DESC,
+                    FIELD(t.StatusCode, 'SUBMITTED','UNDER_REVIEW','RETURNED','IN_PROGRESS','OPEN','ON_HOLD','COMPLETED','CANCELLED'),
+                    t.DueDate ASC,
+                    t.Id DESC
+                 LIMIT :lim OFFSET :off"
+            );
+            foreach ($params as $k => $v) {
+                $dataStmt->bindValue($k, $v, PDO::PARAM_STR);
+            }
+            $dataStmt->bindValue(':lim', $perPage, PDO::PARAM_INT);
+            $dataStmt->bindValue(':off', $offset, PDO::PARAM_INT);
+            $dataStmt->execute();
+            $rows = $dataStmt->fetchAll(PDO::FETCH_ASSOC);
+
+            // Distinct assignees in dept (for the filter dropdown)
+            $assigneesStmt = $conn->prepare(
+                "SELECT DISTINCT ta.AssigneeStaffid AS staffid
+                 FROM task_assignments ta
+                 JOIN tasks t ON t.Id = ta.TaskId
+                 WHERE t.DepartmentCode = ? AND ta.IsActive = 1
+                 ORDER BY ta.AssigneeStaffid"
+            );
+            $assigneesStmt->execute([$dept]);
+            $assigneeList = $assigneesStmt->fetchAll(PDO::FETCH_COLUMN);
+
+            tasks_json_ok([
+                'data'      => $rows,
+                'total'     => $total,
+                'page'      => $page,
+                'per_page'  => $perPage,
+                'pages'     => $total === 0 ? 0 : (int)ceil($total / $perPage),
+                'assignees' => $assigneeList,
+            ]);
+        }
+
+                // ─────────────────────────────────────────────
+        // CHANGE STATUS — start / hold / resume / cancel
+        // Payload:
+        //   task_id       int required
+        //   to_status     'IN_PROGRESS' | 'ON_HOLD' | 'CANCELLED' | 'OPEN'  (OPEN = resume)
+        //   reason        string  (required when to_status = CANCELLED or ON_HOLD)
+        // ─────────────────────────────────────────────
+        case 'change_status': {
+            $taskId   = (int)($body['task_id'] ?? 0);
+            $toStatus = strtoupper(trim((string)($body['to_status'] ?? '')));
+            $reason   = trim((string)($body['reason'] ?? ''));
+
+            if ($taskId <= 0) tasks_json_err('task_id is required.', 422);
+            if (!in_array($toStatus, ['IN_PROGRESS','ON_HOLD','CANCELLED','OPEN'], true)) {
+                tasks_json_err('Invalid to_status. Use IN_PROGRESS, ON_HOLD, CANCELLED or OPEN.', 422);
+            }
+
+            $task = task_assert_can_view($conn, $taskId, $staffid);
+
+            $roles = task_staff_roles($conn, $staffid);
+            $isAssignee = ($task['assignee'] === $staffid);
+            $isElevated = (bool)array_intersect(
+                $roles,
+                [TaskRoles::SUPERVISOR, TaskRoles::HEAD, TaskRoles::ADMIN]
+            );
+            $fromStatus = (string)$task['StatusCode'];
+
+            // Cancellation is elevated-only. Everyone else uses start/hold/resume on own tasks.
+            if ($toStatus === 'CANCELLED') {
+                if (!$isElevated) tasks_json_err('You cannot cancel tasks.', 403);
+                if (in_array($fromStatus, ['COMPLETED','CANCELLED'], true)) {
+                    tasks_json_err('Task is already in a terminal state.', 422);
+                }
+                if ($reason === '') tasks_json_err('A cancellation reason is required.', 422);
+            } else {
+                // Only the assignee can start / hold / resume their own task.
+                if (!$isAssignee) {
+                    tasks_json_err('Only the assignee can change this task\'s progress.', 403);
+                }
+                if ($toStatus === 'IN_PROGRESS' && !in_array($fromStatus, ['OPEN','ON_HOLD','RETURNED'], true)) {
+                    tasks_json_err("Cannot start a task that is $fromStatus.", 422);
+                }
+                if ($toStatus === 'ON_HOLD' && !in_array($fromStatus, ['OPEN','IN_PROGRESS'], true)) {
+                    tasks_json_err("Cannot hold a task that is $fromStatus.", 422);
+                }
+                if ($toStatus === 'OPEN' && $fromStatus !== 'ON_HOLD') {
+                    tasks_json_err('Resume is only valid from ON_HOLD.', 422);
+                }
+                if ($toStatus === 'ON_HOLD' && $reason === '') {
+                    tasks_json_err('A reason is required when putting a task on hold.', 422);
+                }
+            }
+
+            $conn->beginTransaction();
+
+            $historyAction = ($toStatus === 'IN_PROGRESS' && $fromStatus === 'ON_HOLD') ? 'RESUMED'
+                : ($toStatus === 'IN_PROGRESS' ? 'STARTED'
+                : ($toStatus === 'ON_HOLD' ? 'HELD'
+                : 'CANCELLED'));
+
+            $stampField = null;
+            if ($toStatus === 'IN_PROGRESS') $stampField = 'InProgressAt';
+            elseif ($toStatus === 'CANCELLED') $stampField = 'CancelledAt';
+
+            $setParts = ['StatusCode = :s', 'ReviewedAt = ReviewedAt']; // keep reviewed_at
+            $params   = [':s' => $toStatus, ':id' => $taskId];
+            if ($stampField) {
+                $setParts[] = "$stampField = NOW()";
+            }
+            if ($toStatus === 'CANCELLED') {
+                $setParts[] = 'CancelledBy   = :cby';
+                $setParts[] = 'CancelReason  = :cres';
+                $params[':cby']  = $staffid;
+                $params[':cres'] = $reason;
+            }
+            $conn->prepare("UPDATE tasks SET " . implode(', ', $setParts) . " WHERE Id = :id")
+                 ->execute($params);
+
+            $conn->prepare(
+                "INSERT INTO task_history
+                    (TaskId, ActorStaffid, ActionCode, FromStatus, ToStatus, MetaJson)
+                 VALUES (?, ?, ?, ?, ?, ?)"
+            )->execute([
+                $taskId, $staffid, $historyAction, $fromStatus, $toStatus,
+                json_encode($reason ? ['reason' => $reason] : null),
+            ]);
+
+            $conn->commit();
+
+            tasks_json_ok(['status' => $toStatus]);
+        }
+
+        // ─────────────────────────────────────────────
+        // ATTACHMENT LIST — metadata for the task detail panel
+        // ─────────────────────────────────────────────
+        case 'attachment_list': {
+            $taskId = (int)($body['task_id'] ?? 0);
+            if ($taskId <= 0) tasks_json_err('task_id is required.', 422);
+            task_assert_can_view($conn, $taskId, $staffid);
+
+            $stmt = $conn->prepare(
+                "SELECT Id, UploadedBy, OriginalName, MimeType, FileSize, created_at
+                 FROM task_attachments WHERE TaskId = ?
+                 ORDER BY created_at ASC, Id ASC"
+            );
+            $stmt->execute([$taskId]);
+            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+            tasks_json_ok(['data' => $rows]);
+        }
+
+        // ─────────────────────────────────────────────
+        // ATTACHMENT UPLOAD — multipart POST
+        // File field name: "file"
+        // POST field:     task_id
+        // ─────────────────────────────────────────────
+        case 'attachment_upload': {
+            // Note: file uploads come through $_FILES, not JSON body.
+            $taskId = (int)($_POST['task_id'] ?? 0);
+            if ($taskId <= 0) tasks_json_err('task_id is required.', 422);
+            if (empty($_FILES['file'])) tasks_json_err('No file uploaded.', 422);
+
+            $task = task_assert_can_view($conn, $taskId, $staffid);
+            $roles = task_staff_roles($conn, $staffid);
+            $isAssignee = ($task['assignee'] === $staffid);
+            $isElevated = (bool)array_intersect(
+                $roles,
+                [TaskRoles::SUPERVISOR, TaskRoles::HEAD, TaskRoles::ADMIN]
+            );
+            if (!$isAssignee && !$isElevated) {
+                tasks_json_err('You do not have permission to attach files to this task.', 403);
+            }
+
+            $row = task_store_upload($_FILES['file'], $taskId, $staffid);
+
+            $conn->beginTransaction();
+            $conn->prepare(
+                "INSERT INTO task_attachments
+                    (TaskId, UploadedBy, OriginalName, StoredName, MimeType, FileSize, StoragePath)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)"
+            )->execute([
+                $row['TaskId'], $row['UploadedBy'], $row['OriginalName'], $row['StoredName'],
+                $row['MimeType'], $row['FileSize'], $row['StoragePath'],
+            ]);
+            $newId = (int)$conn->lastInsertId();
+
+            $conn->prepare(
+                "INSERT INTO task_history
+                    (TaskId, ActorStaffid, ActionCode, MetaJson)
+                 VALUES (?, ?, 'ATTACHED', ?)"
+            )->execute([
+                $taskId, $staffid,
+                json_encode(['attachment_id' => $newId, 'name' => $row['OriginalName']]),
+            ]);
+
+            $conn->commit();
+
+            tasks_json_ok([
+                'attachment' => [
+                    'Id'           => $newId,
+                    'UploadedBy'   => $staffid,
+                    'OriginalName' => $row['OriginalName'],
+                    'MimeType'     => $row['MimeType'],
+                    'FileSize'     => $row['FileSize'],
+                ]
+            ]);
+        }
+
+        // ─────────────────────────────────────────────
+        // ATTACHMENT DOWNLOAD — auth-checked proxy
+        // GET params: id (attachment id)
+        // Streams the file with proper headers.
+        // ─────────────────────────────────────────────
+        case 'attachment_download': {
+            // Reachable via GET query string because it's a browser nav (window.open, iframe, etc.)
+            $attId = (int)($_GET['id'] ?? 0);
+            if ($attId <= 0) { http_response_code(422); exit('attachment id required'); }
+
+            $stmt = $conn->prepare(
+                "SELECT a.Id, a.TaskId, a.OriginalName, a.StoredName, a.MimeType,
+                        a.FileSize, a.StoragePath
+                 FROM task_attachments a
+                 WHERE a.Id = ? LIMIT 1"
+            );
+            $stmt->execute([$attId]);
+            $att = $stmt->fetch(PDO::FETCH_ASSOC);
+            if (!$att) { http_response_code(404); exit('Attachment not found'); }
+
+            // Authorization: caller must be able to view the parent task
+            try {
+                task_assert_can_view($conn, (int)$att['TaskId'], $staffid);
+            } catch (Throwable $e) {
+                http_response_code(403);
+                exit('Access denied');
+            }
+
+            if (!is_file($att['StoragePath'])) {
+                http_response_code(404); exit('File missing on disk');
+            }
+
+            // Clear JSON headers set at the top of tasksbk.php for this case
+            header_remove('Content-Type');
+            header('Content-Type: ' . $att['MimeType']);
+            header('Content-Length: ' . filesize($att['StoragePath']));
+            header('Content-Disposition: attachment; filename="' . addslashes($att['OriginalName']) . '"');
+            header('X-Content-Type-Options: nosniff');
+            header('Cache-Control: private, max-age=0, no-store');
+            readfile($att['StoragePath']);
+            exit;
+        }
+
+        // ─────────────────────────────────────────────
+        // ATTACHMENT DELETE
+        // ─────────────────────────────────────────────
+        case 'attachment_delete': {
+            $attId = (int)($body['id'] ?? 0);
+            if ($attId <= 0) tasks_json_err('Attachment id is required.', 422);
+
+            $stmt = $conn->prepare(
+                "SELECT a.Id, a.TaskId, a.StoragePath, a.OriginalName
+                 FROM task_attachments a WHERE a.Id = ? LIMIT 1"
+            );
+            $stmt->execute([$attId]);
+            $att = $stmt->fetch(PDO::FETCH_ASSOC);
+            if (!$att) tasks_json_err('Attachment not found.', 404);
+
+            $task = task_assert_can_view($conn, (int)$att['TaskId'], $staffid);
+            $roles = task_staff_roles($conn, $staffid);
+            $isUploader = ($att['StoragePath'] && $att['StoragePath'] !== '') ? false : false;
+            // Simpler rule: only the uploader OR an elevated role can delete
+            $ownerStmt = $conn->prepare(
+                "SELECT UploadedBy FROM task_attachments WHERE Id = ?"
+            );
+            $ownerStmt->execute([$attId]);
+            $uploader = (string)$ownerStmt->fetchColumn();
+            $isElevated = (bool)array_intersect(
+                $roles,
+                [TaskRoles::SUPERVISOR, TaskRoles::HEAD, TaskRoles::ADMIN]
+            );
+            if ($uploader !== $staffid && !$isElevated) {
+                tasks_json_err('You cannot delete this attachment.', 403);
+            }
+
+            $conn->beginTransaction();
+            $conn->prepare("DELETE FROM task_attachments WHERE Id = ?")->execute([$attId]);
+            $conn->prepare(
+                "INSERT INTO task_history
+                    (TaskId, ActorStaffid, ActionCode, MetaJson)
+                 VALUES (?, ?, 'ATTACHMENT_REMOVED', ?)"
+            )->execute([
+                (int)$att['TaskId'], $staffid,
+                json_encode(['attachment_id' => $attId, 'name' => $att['OriginalName']]),
+            ]);
+            $conn->commit();
+
+            @unlink($att['StoragePath']);
+
+            tasks_json_ok(['deleted' => $attId]);
         }
 
         default:

@@ -272,13 +272,7 @@ $(document).ready(function() {
 
     $('#rqTableBody').on('click', '.open-task-btn', function() {
         const id = $(this).data('id');
-        if (window.FINAQ && window.FINAQ.loadRoute) {
-            window.FINAQ.loadRoute('/easy/tasks/detail?id=' + id, {
-                title: 'Task Detail'
-            });
-        } else {
-            window.location.href = '/easy/tasks/detail?id=' + id;
-        }
+        reroute('tasks/detail?id=' + id);
     });
 
     load();

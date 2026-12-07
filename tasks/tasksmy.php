@@ -1,7 +1,8 @@
 <?php
-// tasks/my.php — Fragment: My Tasks
+// tasks/my.php — Fragment: My Tasks (with inline create modal)
 ?>
 <style>
+/* ── Toolbar ── */
 .tasks-toolbar {
     display: flex;
     flex-wrap: wrap;
@@ -22,7 +23,7 @@
     font-weight: 600;
     color: var(--text-muted);
     cursor: pointer;
-    transition: background .15s, color .15s;
+    transition: background .15s, color .15s, border-color .15s;
 }
 
 .task-chip:hover {
@@ -82,9 +83,9 @@
     color: #4f46e5;
 }
 
-.task-status-badge.RETURNED {
-    background: rgba(220, 38, 38, .14);
-    color: #dc2626;
+.task-status-badge.ON_HOLD {
+    background: rgba(245, 158, 11, .14);
+    color: #d97706;
 }
 
 .task-status-badge.SUBMITTED {
@@ -97,27 +98,24 @@
     color: #7c3aed;
 }
 
+.task-status-badge.RETURNED {
+    background: rgba(220, 38, 38, .14);
+    color: #dc2626;
+}
+
 .task-status-badge.COMPLETED {
     background: rgba(22, 163, 74, .14);
     color: #15803d;
 }
 
+.task-status-badge.CANCELLED {
+    background: rgba(100, 116, 139, .14);
+    color: #475569;
+}
+
 .task-overdue-text {
     color: #dc2626;
     font-weight: 600;
-}
-
-.task-empty {
-    text-align: center;
-    padding: 48px 20px;
-    color: var(--text-muted);
-}
-
-.task-empty i {
-    font-size: 42px;
-    opacity: .4;
-    margin-bottom: 12px;
-    display: block;
 }
 
 .task-pager {
@@ -142,6 +140,47 @@
 .task-pager button:disabled {
     opacity: .4;
     cursor: not-allowed;
+}
+
+/* ── Assignee picker ── */
+.assignee-picker {
+    position: relative;
+}
+
+.assignee-list {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    max-height: 220px;
+    overflow-y: auto;
+    background: var(--surface);
+    box-shadow: var(--shadow-lg);
+    z-index: 50;
+    margin-top: 4px;
+}
+
+.assignee-list .item {
+    padding: 8px 12px;
+    cursor: pointer;
+    font-size: 13px;
+    border-bottom: 1px solid var(--border);
+}
+
+.assignee-list .item:last-child {
+    border-bottom: 0;
+}
+
+.assignee-list .item:hover {
+    background: var(--surface-2);
+}
+
+.assignee-list .item.selected {
+    background: var(--accent-soft);
+    color: var(--primary);
+    font-weight: 600;
 }
 </style>
 
@@ -178,7 +217,7 @@
                 <button class="task-chip" data-status="SUBMITTED">Submitted</button>
                 <button class="task-chip" data-status="COMPLETED">Completed</button>
             </div>
-            <select id="priorityFilter" class="form-select">
+            <select id="priorityFilter" class="form-control" style="max-width:180px;">
                 <option value="">All priorities</option>
                 <option value="CRITICAL">Critical</option>
                 <option value="HIGH">High</option>
@@ -217,6 +256,108 @@
     </div>
 </div>
 
+<!-- ────────────────────────────────────────────────────────────
+     CREATE TASK MODAL
+     Uses genericSave() + formValidator() so no custom submit
+     logic is needed. Assignee picker is custom (AJAX search).
+     ──────────────────────────────────────────────────────────── -->
+<div class="modal-overlay" id="modalCreateTask">
+    <div class="modal-box modal-lg">
+        <form id="taskCreateForm" autocomplete="off">
+            <input type="hidden" name="Id" value="0">
+
+            <div class="modal-header">
+                <h3><i class="fa-solid fa-plus text-primary"></i> Create New Task</h3>
+                <button type="button" class="modal-close" data-modal-close>
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <div class="modal-body">
+                <!-- Row 1: Title -->
+                <div class="form-row">
+                    <div class="form-group col-12 input-group">
+                        <label>Title <span class="text-danger">*</span></label>
+                        <input type="text" class="form-control" name="title" id="tc_title"
+                            data-val="required|maxlen:255" placeholder="Short summary of the assignment">
+                        <div class="error-msg"></div>
+                    </div>
+                </div>
+
+                <!-- Row 2: Description -->
+                <div class="form-row">
+                    <div class="form-group col-12 input-group">
+                        <label>Description <span class="text-danger">*</span></label>
+                        <textarea class="form-control" name="description" id="tc_description"
+                            data-val="required|maxlen:10000" rows="4"
+                            placeholder="Instructions, expected outcome and relevant context."></textarea>
+                        <div class="error-msg"></div>
+                    </div>
+                </div>
+
+                <!-- Row 3: Category + Priority -->
+                <div class="form-row">
+                    <div class="form-group col-6 input-group">
+                        <label>Category <span class="text-danger">*</span></label>
+                        <select class="form-control" name="category_code" id="tc_category" data-val="required">
+                            <option value="">Select category…</option>
+                        </select>
+                        <div class="error-msg"></div>
+                    </div>
+                    <div class="form-group col-6 input-group">
+                        <label>Priority <span class="text-danger">*</span></label>
+                        <select class="form-control" name="priority_code" id="tc_priority" data-val="required">
+                            <option value="">Select priority…</option>
+                        </select>
+                        <div class="error-msg"></div>
+                    </div>
+                </div>
+
+                <!-- Row 4: Assignee (custom picker) -->
+                <div class="form-row">
+                    <div class="form-group col-12 input-group">
+                        <label>Assign To <span class="text-danger">*</span></label>
+                        <div class="assignee-picker">
+                            <input type="text" class="form-control" id="tc_assignee_search"
+                                placeholder="Search staff in your department..." autocomplete="off" data-val="required">
+                            <input type="hidden" name="assignee" id="tc_assignee">
+                            <div id="tc_assignee_list" class="assignee-list" style="display:none;"></div>
+                        </div>
+                        <div class="error-msg"></div>
+                        <div class="text-muted" style="font-size:11px;margin-top:4px;">
+                            Pick a staff member from your department.
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Row 5: Start + Due -->
+                <div class="form-row">
+                    <div class="form-group col-6 input-group">
+                        <label>Start Date</label>
+                        <input type="date" class="form-control" name="start_date" id="tc_start" data-val="date:Y-m-d">
+                        <div class="error-msg"></div>
+                    </div>
+                    <div class="form-group col-6 input-group">
+                        <label>Due Date <span class="text-danger">*</span></label>
+                        <input type="date" class="form-control" name="due_date" id="tc_due"
+                            data-val="required|date:Y-m-d">
+                        <div class="error-msg"></div>
+                    </div>
+                </div>
+
+                <div class="text-muted" id="tc_dept_hint" style="font-size:11px;"></div>
+            </div>
+
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline" data-modal-close>Cancel</button>
+                <button type="submit" class="btn btn-primary">
+                    <i class="fa-solid fa-check"></i> Create Task
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <script>
 $(document).ready(function() {
     const state = {
@@ -227,6 +368,8 @@ $(document).ready(function() {
         page: 1,
         per_page: 20
     };
+    let meta = null;
+    let assigneeSelected = '';
 
     function esc(s) {
         return String(s ?? '').replace(/[&<>"']/g, c => ({
@@ -238,37 +381,37 @@ $(document).ready(function() {
         } [c]));
     }
 
-    function loadTasks() {
-        $('#taskTableBody').html('<tr><td colspan="6" class="text-center">Loading...</td></tr>');
-        $.ajax({
+    function ajax(action, data) {
+        return $.ajax({
             url: 'tasksbk',
             method: 'POST',
             contentType: 'application/json',
-            data: JSON.stringify({
-                action: 'list_my',
-                ...state
-            }),
+            data: JSON.stringify(Object.assign({
+                action
+            }, data || {})),
             dataType: 'json',
-            success: function(res) {
-                // console.log('loadTasks response:', res);
-                if (!res.ok) {
-                    $('#taskTableBody').html(
-                        '<tr><td colspan="6" class="text-center text-danger">' + esc(res
-                            .error) + '</td></tr>'
-                    );
-                    return;
-                }
-                renderTasks(res);
-            },
-            error: function(xhr) {
-                // console.log('loadTasks error:', xhr);
+        });
+    }
 
-                const msg = (xhr.responseJSON && xhr.responseJSON.error) || 'Load failed.';
+    /* ════════════════════════════════════════════════════════
+       LIST
+       ════════════════════════════════════════════════════════ */
+    function loadTasks() {
+        $('#taskTableBody').html('<tr><td colspan="6" class="text-center">Loading...</td></tr>');
+        ajax('list_my', state).done(function(res) {
+            if (!res.ok) {
                 $('#taskTableBody').html(
-                    '<tr><td colspan="6" class="text-center text-danger">' + esc(msg) +
+                    '<tr><td colspan="6" class="text-center text-danger">' + esc(res.error) +
                     '</td></tr>'
                 );
+                return;
             }
+            renderTasks(res);
+        }).fail(function(xhr) {
+            const msg = (xhr.responseJSON && xhr.responseJSON.error) || 'Load failed.';
+            $('#taskTableBody').html(
+                '<tr><td colspan="6" class="text-center text-danger">' + esc(msg) + '</td></tr>'
+            );
         });
     }
 
@@ -303,10 +446,7 @@ $(document).ready(function() {
             </div>
           </td>
           <td>${esc(t.category_name || t.category || '—')}</td>
-          <td>
-            <span class="task-prio-pill prio-${esc(t.priority)}"></span>
-            ${esc(t.priority_name || t.priority)}
-          </td>
+          <td><span class="task-prio-pill prio-${esc(t.priority)}"></span>${esc(t.priority_name || t.priority)}</td>
           <td>${dueLabel}${dueExtra}</td>
           <td><span class="task-status-badge ${esc(t.status)}">${esc((t.status||'').replace(/_/g,' '))}</span></td>
           <td class="text-right">
@@ -338,7 +478,6 @@ $(document).ready(function() {
         });
     }
 
-    // Filters
     $('#statusChips').on('click', '.task-chip', function() {
         $('#statusChips .task-chip').removeClass('active');
         $(this).addClass('active');
@@ -367,43 +506,147 @@ $(document).ready(function() {
         }, 300);
     });
 
-    // Open task → Phase 1(b) will implement detail. For now, log.
+    // Open task → navigate via reroute() (content-only, address bar unchanged)
     $('#taskTableBody').on('click', '.open-task-btn', function() {
         const id = $(this).data('id');
-        if (window.FINAQ && window.FINAQ.loadRoute) {
-            window.FINAQ.loadRoute('/easy/tasks/detail?id=' + id, {
-                title: 'Task Detail'
-            });
+        reroute('tasksdetail?id=' + id);
+    });
+
+    /* ════════════════════════════════════════════════════════
+       META — load categories / priorities / assignees / dept
+       ════════════════════════════════════════════════════════ */
+    function loadMeta() {
+        return ajax('meta').done(function(res) {
+            if (!res.ok) return;
+            meta = res;
+            if (res.can_create) $('#newTaskBtn').show();
+        });
+    }
+
+    /* ════════════════════════════════════════════════════════
+       CREATE MODAL
+       ════════════════════════════════════════════════════════ */
+    function openCreateModal() {
+        if (!meta) {
+            errormessage('Form data not loaded.');
+            return;
+        }
+
+        // Reset the form + validator
+        resetGenericForm('taskCreateForm');
+
+        // Populate dropdowns (idempotent — safe to redo each open)
+        $('#tc_category').html('<option value="">Select category…</option>' +
+            meta.categories.map(c =>
+                '<option value="' + esc(c.code) + '">' + esc(c.name) + '</option>'
+            ).join(''));
+        $('#tc_priority').html('<option value="">Select priority…</option>' +
+            meta.priorities.map(p =>
+                '<option value="' + esc(p.code) + '">' + esc(p.name) + '</option>'
+            ).join(''));
+
+        // ═══ DEFAULTS (Option B: pre-populate) ═══
+        $('#tc_priority').val('NORMAL');
+        const due = new Date();
+        due.setDate(due.getDate() + 7);
+        $('#tc_due').val(due.toISOString().slice(0, 10));
+        // Start date left blank (optional)
+        // ═══════════════════════════════════════════
+
+        // Clear assignee
+        assigneeSelected = '';
+        $('#tc_assignee').val('');
+        $('#tc_assignee_search').val('');
+        $('#tc_assignee_list').hide().empty();
+
+        // Department hint
+        $('#tc_dept_hint').text(
+            'Department: ' + meta.department.name + ' · Reviewer: you (the creator)'
+        );
+
+        // Show modal
+        $('#modalCreateTask').addClass('active');
+    }
+
+    $('#newTaskBtn').on('click', openCreateModal);
+
+    /* ── Assignee picker ── */
+    function renderAssignees(term) {
+        if (!meta) return;
+        const t = (term || '').toLowerCase();
+        const matches = meta.assignees.filter(a =>
+            !t ||
+            a.staffid.toLowerCase().includes(t) ||
+            (a.full_name || '').toLowerCase().includes(t)
+        );
+        if (!matches.length) {
+            $('#tc_assignee_list').html(
+                '<div class="item" style="cursor:default;color:var(--text-muted)">No matching staff.</div>'
+            );
         } else {
-            window.location.href = '/easy/tasks/detail?id=' + id;
+            $('#tc_assignee_list').html(matches.slice(0, 20).map(a => {
+                const label = a.full_name && a.full_name !== a.staffid ?
+                    esc(a.full_name) + ' <span class="text-muted" style="font-size:11px">(' + esc(a
+                        .staffid) + ')</span>' :
+                    esc(a.staffid);
+                const isSel = a.staffid === assigneeSelected ? ' selected' : '';
+                return '<div class="item' + isSel + '" data-id="' + esc(a.staffid) + '">' + label +
+                    '</div>';
+            }).join(''));
+        }
+        $('#tc_assignee_list').show();
+    }
+    $('#tc_assignee_search').on('focus input', function() {
+        renderAssignees($(this).val());
+    });
+    $('#tc_assignee_list').on('click', '.item[data-id]', function() {
+        assigneeSelected = $(this).data('id');
+        $('#tc_assignee').val(assigneeSelected);
+        $('#tc_assignee_search').val(assigneeSelected);
+        $('#tc_assignee_list').hide();
+        // Clear any prior error on this field
+        const $group = $('#tc_assignee_search').closest('.input-group');
+        $group.removeClass('has-error');
+        $group.find('.error-msg').removeClass('show').text('');
+    });
+    $(document).on('click', function(e) {
+        if (!$(e.target).closest('.assignee-picker').length) {
+            $('#tc_assignee_list').hide();
         }
     });
 
-    // "+ New Task" → navigate to create page
-    $('#newTaskBtn').on('click', function() {
-        window.FINAQ && window.FINAQ.loadRoute ?
-            window.FINAQ.loadRoute('/easy/tasks/create', {
-                title: 'Create Task'
-            }) :
-            (window.location.href = '/easy/tasks/create');
-    });
+    /* ── Submit via genericSave ──
+       genericSave() calls validator.isValid() → Swal confirm → AJAX POST.
+       The payload sent is:
+         { action:'create', Id:'0', title:'…', description:'…',
+           category_code:'…', priority_code:'…',
+           start_date:'…', due_date:'…', assignee:'…' }
+       We inject `assignee` into the hidden input BEFORE genericSave runs,
+       and reset any lingering modal state on close.
+    ── */
+    $('#taskCreateForm').on('submit', function(e) {
+        e.preventDefault();
 
-    // Ask meta whether we can create (shows + button for supervisor/head)
-    $.ajax({
-        url: 'tasksbk',
-        method: 'POST',
-        contentType: 'application/json',
-        data: JSON.stringify({
-            action: 'meta'
-        }),
-        dataType: 'json',
-        success: function(res) {
-            if (res.ok && res.can_create) {
-                $('#newTaskBtn').show();
-            }
+        // Ensure the hidden assignee field is synced with the picker state
+        if (!assigneeSelected) {
+            const $group = $('#tc_assignee_search').closest('.input-group');
+            $group.addClass('has-error');
+            $group.find('.error-msg').addClass('show').text('Please select an assignee.');
+            errormessage('Please select an assignee from your department.');
+            return;
         }
+        $('#tc_assignee').val(assigneeSelected);
+
+        genericSave('taskCreateForm', 'tasksbk', 'create', function(res) {
+            // Modal is closed automatically by genericSave (it removes .active
+            // from the closest .modal-overlay). Reload list in place.
+            loadTasks();
+        });
     });
 
-    loadTasks();
+    /* ── Boot ── */
+    loadMeta().then(function() {
+        loadTasks();
+    });
 });
 </script>

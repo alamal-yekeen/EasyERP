@@ -267,6 +267,55 @@ $taskId = isset($_GET['id']) ? (int)$_GET['id'] : 0;
     border-color: var(--primary);
     box-shadow: 0 0 0 3px var(--accent-soft);
 }
+
+.attach-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 12.5px;
+}
+
+.attach-row:last-child {
+    border-bottom: 0;
+}
+
+.attach-row .aname {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
+}
+
+.attach-row .asize {
+    color: var(--text-faint);
+    font-size: 11px;
+    flex-shrink: 0;
+}
+
+.attach-row a {
+    color: var(--primary);
+    text-decoration: none;
+}
+
+.attach-row a:hover {
+    text-decoration: underline;
+}
+
+.attach-row .arem {
+    background: none;
+    border: 0;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: 2px 4px;
+    font-size: 11px;
+}
+
+.attach-row .arem:hover {
+    color: #dc2626;
+}
 </style>
 
 <div class="page-container">
@@ -322,14 +371,19 @@ $taskId = isset($_GET['id']) ? (int)$_GET['id'] : 0;
             </div>
 
             <!-- RIGHT: sidebar -->
-            <div>
-                <div class="detail-card">
-                    <h3>Details</h3>
-                    <div id="taskDetailsSide">…</div>
+            <div class="detail-card">
+                <h3>Attachments <span id="attCount" class="text-muted" style="font-weight:400;"></span></h3>
+                <div id="attachmentList" style="font-size:12.5px;margin-bottom:10px;">
+                    <div class="text-muted">Loading…</div>
                 </div>
-                <div class="detail-card">
-                    <h3>Submission History</h3>
-                    <div id="reviewsList" style="font-size:12.5px;">—</div>
+                <div id="attachFormWrap" style="display:none;">
+                    <label class="btn btn-outline btn-sm" style="cursor:pointer;margin-bottom:6px;">
+                        <i class="fa-solid fa-paperclip"></i> Attach file
+                        <input type="file" id="attachFile" style="display:none;">
+                    </label>
+                    <div class="text-muted" style="font-size:11px;">
+                        Max 10 MB. PDFs, images, Office docs, CSV, ZIP.
+                    </div>
                 </div>
             </div>
         </div>
@@ -421,30 +475,33 @@ $(document).ready(function() {
             '';
 
         $('#taskMainCard').html(`
-      <div class="detail-head">
-        <div>
-          <h2 class="detail-title">${esc(t.Title)}</h2>
-          <div class="detail-ref">${esc(t.TaskRef)}</div>
-        </div>
-        <span class="task-status-badge ${esc(t.StatusCode)}">${esc(t.StatusCode.replace(/_/g,' '))}</span>
-      </div>
-      <div class="detail-meta">
-        <span><span class="prio-pill prio-${esc(t.PriorityCode)}"></span>${esc(t.priority_name || t.PriorityCode)}</span>
-        <span>${esc(t.category_name || t.CategoryCode)}</span>
-        <span>Due ${t.DueDate || '—'} ${overdueTag}</span>
-        <span>Created by ${esc(t.CreatedBy)}</span>
-      </div>
-      <div class="detail-desc">${esc(t.Description)}</div>
+            <div class="detail-head">
+                <div>
+                <h2 class="detail-title">${esc(t.Title)}</h2>
+                <div class="detail-ref">${esc(t.TaskRef)}</div>
+                </div>
+                <span class="task-status-badge ${esc(t.StatusCode)}">${esc(t.StatusCode.replace(/_/g,' '))}</span>
+            </div>
+            <div class="detail-meta">
+                <span><span class="prio-pill prio-${esc(t.PriorityCode)}"></span>${esc(t.priority_name || t.PriorityCode)}</span>
+                <span>${esc(t.category_name || t.CategoryCode)}</span>
+                <span>Due ${t.DueDate || '—'} ${overdueTag}</span>
+                <span>Created by ${esc(t.CreatedBy)}</span>
+            </div>
+            <div class="detail-desc">${esc(t.Description)}</div>
 
-      <div class="detail-actions" id="actionRow" style="margin-top:18px;"></div>
-    `);
+            <div class="detail-actions" id="actionRow" style="margin-top:18px;"></div>
+        `);
 
         renderActions(t);
         renderSide(t);
         renderTimeline(res.history);
         renderComments(res.comments);
         renderReviews(res.reviews);
+        loadAttachments();
     }
+
+    
 
     function renderActions(t) {
         const p = t.permissions || {};
@@ -453,6 +510,11 @@ $(document).ready(function() {
         if (p.can_start) {
             actions.push(
                 '<button class="btn btn-primary" data-act="IN_PROGRESS"><i class="fa-solid fa-play"></i> Start Task</button>'
+            );
+        }
+        if (t.StatusCode === 'ON_HOLD') {
+            actions.push(
+                '<button class="btn btn-primary" data-act="RESUME"><i class="fa-solid fa-play"></i> Resume</button>'
             );
         }
         if (p.can_hold) {
@@ -475,18 +537,79 @@ $(document).ready(function() {
                 '<button class="btn btn-outline" data-act="RETURN"><i class="fa-solid fa-rotate-left"></i> Return for Correction</button>'
             );
         }
+        if (p.is_reviewer && !['COMPLETED', 'CANCELLED'].includes(t.StatusCode)) {
+            actions.push(
+                '<button class="btn btn-outline-danger" data-act="CANCEL"><i class="fa-solid fa-ban"></i> Cancel Task</button>'
+            );
+        }
         if (!actions.length) actions.push(
             '<div class="text-muted" style="font-size:12px;">No actions available for your role.</div>');
 
         $('#actionRow').html(actions.join(''));
-        $('#actionRow [data-act]').on('click', function() {
+        $('#actionRow [data-act]').off('click').on('click', function() {
             const act = $(this).data('act');
             if (act === 'SUBMIT') return promptSubmit();
             if (act === 'APPROVE') return promptApprove();
             if (act === 'RETURN') return promptReturn();
-            // IN_PROGRESS / ON_HOLD → direct transition (Phase 1b uses submit-only for now;
-            // these are stubs until Phase 1b's "change status" endpoint is added)
-            notify('info', 'Action "' + act + '" will be available shortly.');
+            if (act === 'IN_PROGRESS' || act === 'ON_HOLD' || act === 'RESUME') {
+                return changeStatus(act === 'RESUME' ? 'OPEN' : act);
+            }
+            if (act === 'CANCEL') return promptCancel();
+        });
+    }
+
+    function changeStatus(toStatus) {
+        const needsReason = (toStatus === 'ON_HOLD');
+        Swal.fire({
+            title: {
+                'IN_PROGRESS': 'Start this task?',
+                'ON_HOLD': 'Put this task on hold?',
+                'OPEN': 'Resume this task?',
+            } [toStatus] || 'Change status?',
+            input: needsReason ? 'textarea' : undefined,
+            inputLabel: needsReason ? 'Reason (required)' : undefined,
+            inputValidator: needsReason ?
+                v => (!v || !v.trim()) ? 'A reason is required.' : null : undefined,
+            showCancelButton: true,
+            confirmButtonText: 'Confirm',
+            confirmButtonColor: '#6366f1',
+        }).then(result => {
+            if (!result.isConfirmed) return;
+            ajax('change_status', {
+                task_id: TASK_ID,
+                to_status: toStatus,
+                reason: result.value || ''
+            }).done(res => {
+                if (!res.ok) return showErr(res.error);
+                notify('success', 'Status updated.');
+                loadDetail();
+            }).fail(xhr => showErr((xhr.responseJSON && xhr.responseJSON.error) ||
+                'Action failed.'));
+        });
+    }
+
+    function promptCancel() {
+        Swal.fire({
+            title: 'Cancel this task?',
+            text: 'This cannot be undone. The task will be marked as CANCELLED.',
+            input: 'textarea',
+            inputLabel: 'Reason (required)',
+            inputValidator: v => (!v || !v.trim()) ? 'A reason is required.' : null,
+            showCancelButton: true,
+            confirmButtonText: 'Cancel task',
+            confirmButtonColor: '#dc2626',
+        }).then(result => {
+            if (!result.isConfirmed) return;
+            ajax('change_status', {
+                task_id: TASK_ID,
+                to_status: 'CANCELLED',
+                reason: result.value.trim()
+            }).done(res => {
+                if (!res.ok) return showErr(res.error);
+                notify('success', 'Task cancelled.');
+                loadDetail();
+            }).fail(xhr => showErr((xhr.responseJSON && xhr.responseJSON.error) ||
+                'Cancel failed.'));
         });
     }
 
@@ -558,6 +681,103 @@ $(document).ready(function() {
       </div>
     `).join(''));
     }
+
+    function renderAttachments(rows, permissions) {
+        if (!rows.length) {
+            $('#attachmentList').html('<div class="text-muted">No attachments yet.</div>');
+            $('#attCount').text('');
+        } else {
+            $('#attCount').text('(' + rows.length + ')');
+            $('#attachmentList').html(rows.map(a => `
+        <div class="attach-row">
+          <a href="tasksbk?action=attachment_download&id=${a.Id}" target="_blank" class="aname" title="${esc(a.OriginalName)}">
+            <i class="fa-solid fa-paperclip"></i> ${esc(a.OriginalName)}
+          </a>
+          <span class="asize">${humanSize(a.FileSize)}</span>
+          ${(permissions.can_comment || permissions.is_reviewer) ? 
+            `<button class="arem" data-id="${a.Id}" title="Remove"><i class="fa-solid fa-xmark"></i></button>` : ''}
+        </div>
+      `).join(''));
+            $('#attachmentList .arem').off('click').on('click', function() {
+                const id = $(this).data('id');
+                Swal.fire({
+                    title: 'Remove this attachment?',
+                    showCancelButton: true,
+                    confirmButtonColor: '#dc2626',
+                    confirmButtonText: 'Remove',
+                }).then(result => {
+                    if (!result.isConfirmed) return;
+                    ajax('attachment_delete', {
+                        id
+                    }).done(res => {
+                        if (!res.ok) return showErr(res.error);
+                        notify('success', 'Attachment removed.');
+                        loadAttachments();
+                    });
+                });
+            });
+        }
+        // Show upload control if user has any write permission on this task
+        const canUpload = permissions.can_comment || permissions.is_reviewer || permissions.is_assignee;
+        $('#attachFormWrap').toggle(!!canUpload);
+    }
+
+    function humanSize(bytes) {
+        const b = Number(bytes) || 0;
+        if (b < 1024) return b + ' B';
+        if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
+        return (b / (1024 * 1024)).toFixed(2) + ' MB';
+    }
+
+    function loadAttachments() {
+        ajax('attachment_list', {
+            task_id: TASK_ID
+        }).done(res => {
+            if (!res.ok) {
+                $('#attachmentList').html('<div class="text-danger">' + esc(res.error) + '</div>');
+                return;
+            }
+            renderAttachments(res.data, (current && current.task.permissions) || {});
+        }).fail(xhr => {
+            const msg = (xhr.responseJSON && xhr.responseJSON.error) || 'Could not load attachments.';
+            $('#attachmentList').html('<div class="text-danger">' + esc(msg) + '</div>');
+        });
+    }
+
+    $('#attachFile').on('change', function() {
+        const file = this.files[0];
+        if (!file) return;
+        if (file.size > 10 * 1024 * 1024) {
+            errormessage('File exceeds 10 MB.');
+            this.value = '';
+            return;
+        }
+        const fd = new FormData();
+        fd.append('task_id', TASK_ID);
+        fd.append('file', file);
+        $.ajax({
+            url: 'tasksbk?action=attachment_upload',
+            method: 'POST',
+            data: fd,
+            processData: false,
+            contentType: false,
+            dataType: 'json',
+            success: function(res) {
+                if (res.ok) {
+                    notify('success', 'File attached.');
+                    loadAttachments();
+                } else {
+                    errormessage(res.error || 'Upload failed.');
+                }
+            },
+            error: function(xhr) {
+                const msg = (xhr.responseJSON && xhr.responseJSON.error) ||
+                'Upload failed.';
+                errormessage(msg);
+            }
+        });
+        this.value = '';
+    });
 
     // Submit modal
     function promptSubmit() {
@@ -647,13 +867,11 @@ $(document).ready(function() {
             .fail(xhr => showErr((xhr.responseJSON && xhr.responseJSON.error) || 'Comment failed.'));
     });
 
+    
+
     // Back
     $('#backToMy').on('click', function() {
-        window.FINAQ && window.FINAQ.loadRoute ?
-            window.FINAQ.loadRoute('/easy/tasks/my', {
-                title: 'My Tasks'
-            }) :
-            (window.location.href = '/easy/tasks/my');
+        reroute('tasksmy');
     });
 
     if (!TASK_ID) {

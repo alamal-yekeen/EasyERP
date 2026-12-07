@@ -365,6 +365,59 @@ function formValidator(formId) {
         }
     };
 
+    function validateDateByFormat(value, fmt) {
+        // Build a regex from the format tokens
+        const tokenMap = {
+            'Y': '(?<Y>\\d{4})',
+            'y': '(?<y>\\d{2})',
+            'm': '(?<m>\\d{2})',
+            'n': '(?<n>\\d{1,2})',
+            'd': '(?<d>\\d{2})',
+            'j': '(?<j>\\d{1,2})',
+            'H': '(?<H>\\d{2})',
+            'G': '(?<G>\\d{1,2})',
+            'i': '(?<i>\\d{2})',
+            's': '(?<s>\\d{2})',
+        };
+
+        let pattern = '^';
+        const usedTokens = [];
+        for (const ch of fmt) {
+            if (tokenMap[ch]) {
+                pattern += tokenMap[ch];
+                usedTokens.push(ch);
+            } else {
+                // Escape literal characters (like -, /, ., :)
+                pattern += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            }
+        }
+        pattern += '$';
+
+        const re = new RegExp(pattern);
+        const m = value.match(re);
+        if (!m) return false;
+
+        const g = m.groups || {};
+        const year  = g.Y ? parseInt(g.Y) : (g.y ? 2000 + parseInt(g.y) : null);
+        const month = g.m ? parseInt(g.m) : (g.n ? parseInt(g.n) : null);
+        const day   = g.d ? parseInt(g.d) : (g.j ? parseInt(g.j) : null);
+
+        if (month !== null && (month < 1 || month > 12)) return false;
+        if (day !== null && (day < 1 || day > 31)) return false;
+
+        // Full calendar check when we have Y-M-D
+        if (year && month && day) {
+            const d = new Date(year, month - 1, day);
+            if (
+                d.getFullYear() !== year ||
+                d.getMonth() + 1 !== month ||
+                d.getDate() !== day
+            ) return false;
+        }
+
+        return true;
+    }
+
     // ---- Helpers ---------------------------------------------------------
     const getFields = () =>
         Array.from(form.querySelectorAll('input, textarea, select'))
@@ -551,6 +604,19 @@ function formValidator(formId) {
     return { validate, isValid, clearError, destroy, form };
 }
 
+function reroute(target){
+    // console.count("reroute");
+    const contentArea = $('#content-area');
+    // NProgress.start();
+        $.ajax({
+            type: "GET",
+            url: target,
+            success: function (response) {
+                contentArea.html(response);
+                // NProgress.done();
+            }
+    });
+}
 
 /* =========================================================
    GENERIC FORM UTILITIES
